@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src data:; style-src 'unsafe-inline'">
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; }
+  body { background: #161a22; color: #fff; transition: background-color 1.5s; font-family: "Segoe UI Variable Display", "Segoe UI", "Leelawadee UI", sans-serif; }
+  #light { position: fixed; inset: 0; background: radial-gradient(ellipse 80% 90% at 50% 30%, #ffffff12, #0000 60%), linear-gradient(#0000 55%, #0005); }
+  #media { position: fixed; left: 7vw; right: 7vw; top: 77vh; display: flex; align-items: center; gap: 1.6vh; transition: opacity .6s; }
+  #bars { position: fixed; left: 7vw; width: 86vw; top: 65vh; height: 11vh; }
+  #cover { width: 11vh; height: 11vh; box-sizing: border-box; border: .5vh solid var(--accent, #fff3); object-fit: cover; transition: border-color 1.5s; }
+  #text { min-width: 0; }
+  #title, #artist { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #title { font-size: 4.2vh; font-weight: 700; line-height: 1.25; }
+  #artist { font-size: 2.4vh; font-weight: 500; opacity: .8; }
+  .idle { opacity: 0; }
+</style>
+</head>
+<body>
+<div id="light"></div><canvas id="bars"></canvas>
+<div id="media" class="idle"><img id="cover" alt=""><div id="text"><div id="title"></div><div id="artist"></div></div></div>
+<script src="colors.js"></script><script src="backdrop.js"></script>
+</body>
+</html>

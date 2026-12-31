@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src data:; style-src 'unsafe-inline'">
+<title>Late Night Setup</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #000; color: #fff; font-family: "Segoe UI Variable Display", "Segoe UI", "Leelawadee UI", sans-serif; }
+  img { position: fixed; opacity: 0; transition: opacity .8s; }
+  img.ready { opacity: 1; }
+  #art { position: fixed; inset: 0; transition: filter .8s; }
+  #cover, .mirror { top: 0; height: 100vh; width: 100vh; object-fit: cover; left: calc(50vw - 50vh); }
+  .mirror { filter: blur(2.6vh) saturate(1.2); }
+  #left { transform: translateX(-92%) scaleX(-1); }
+  #right { transform: translateX(92%) scaleX(-1); }
+  #cover { mask-image: linear-gradient(90deg, transparent, #000 5%, #000 95%, transparent); }
+  #shade { position: fixed; inset: 0; background: linear-gradient(#0006, #0000 25%, #0000 70%, #000b); }
+  #clock { position: fixed; top: 5vh; width: 100%; text-align: center; text-shadow: 0 2px 24px #0009; }
+  #date { font-size: 2.2vh; font-weight: 600; }
+  #time { font-size: 11vh; font-weight: 700; line-height: 1.05; opacity: .7; font-variant-numeric: tabular-nums; }
+  #panel { position: fixed; bottom: 5vh; width: 100%; text-align: center; text-shadow: 0 1px 12px #000; }
+  #title { font-size: 2.6vh; font-weight: 700; max-width: 60vw; margin: 0 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  #artist { font-size: 1.8vh; opacity: .75; margin-top: .4vh; }
+  #controls { position: fixed; left: 4vh; top: 50%; transform: translateY(-50%); display: grid; gap: 1.4vh; }
+  button { width: 5vh; height: 5vh; margin: 0; padding: 0; border: 1px solid #fff4; border-radius: 50%; background: #0009; backdrop-filter: blur(12px); cursor: pointer; }
+  button:hover { background: #000c; border-color: #fff; }
+  button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  button svg { width: 45%; height: 45%; fill: #fff; display: block; margin: auto; }
+  #close { position: fixed; top: 3vh; right: 3vh; }
+</style>
+</head>
+<body>
+<div id="art"><img id="left" class="mirror" alt=""><img id="right" class="mirror" alt=""><img id="cover" alt=""></div>
+<div id="shade"></div>
+<div id="clock"><div id="date"></div><div id="time"></div></div>
+<button id="close" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M5 3 3 5l7 7-7 7 2 2 7-7 7 7 2-2-7-7 7-7-2-2-7 7z"/></svg></button>
+<div id="panel">
+  <div id="title"></div><div id="artist"></div>
+</div>
+<div id="controls">
+  <button data-command="prev" aria-label="Previous"><svg viewBox="0 0 24 24"><path d="M12 5v14L2 12zM22 5v14l-10-7z"/></svg></button>
+  <button data-command="toggle" aria-label="Play or pause"><svg viewBox="0 0 24 24"><path id="toggle"/></svg></button>
+  <button data-command="next" aria-label="Next"><svg viewBox="0 0 24 24"><path d="M2 5v14l10-7zM12 5v14l10-7z"/></svg></button>
+</div>
+<script src="player.js"></script>
+</body>
+</html>

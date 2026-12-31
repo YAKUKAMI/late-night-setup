@@ -1,0 +1,16 @@
+{
+  "name": "late-night-setup",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Music-reactive edge light, animated lyrics and full-screen cover art for Spotify on Windows",
+  "main": "src/main.js",
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/lyrics.test.js test/drops.test.js",
+    "smoke": "electron test/smoke.js",
+    "package": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/package.ps1"
+  },
+  "devDependencies": {
+    "electron": "^45.8.2"
+  }
+}
