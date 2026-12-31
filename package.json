@@ -2,6 +2,7 @@
   "name": "late-night-setup",
   "version": "1.0.0",
   "private": true,
+  "license": "MIT",
   "description": "Music-reactive edge light, animated lyrics and full-screen cover art for Spotify on Windows",
   "main": "src/main.js",
   "scripts": {

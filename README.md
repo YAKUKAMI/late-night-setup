@@ -180,3 +180,7 @@ npm start
 ## Credits
 
 Lyrics come from [LRCLIB](https://lrclib.net). The app is built with [Electron](https://www.electronjs.org). It is not affiliated with Spotify.
+
+## License
+
+[MIT](LICENSE). Electron and the lyrics from LRCLIB are covered by their own terms.

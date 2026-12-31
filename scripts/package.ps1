@@ -13,7 +13,7 @@ Rename-Item "$out\electron.exe" 'Late Night Setup.exe'
 Rename-Item "$out\LICENSE" 'LICENSE.electron.txt'
 Remove-Item "$out\resources\default_app.asar"
 $app = New-Item -ItemType Directory "$out\resources\app"
-Copy-Item "$root\src", "$root\package.json", "$root\README.md" $app -Recurse
+Copy-Item "$root\src", "$root\package.json", "$root\README.md", "$root\LICENSE" $app -Recurse
 
 & "$env:SystemRoot\System32\tar.exe" -a -c -f $zip -C $dist 'Late Night Setup'
 if ($LASTEXITCODE -ne 0) { throw 'Creating the zip failed' }
