@@ -9,6 +9,9 @@ const WORDS_PER_SCENE: usize = 10;
 // Fitted against songs with real word times: singers fill about three quarters of a line's slot.
 const PACE_PERCENTILE: f64 = 0.6;
 const LINE_FILL: f64 = 0.75;
+// Measured on two Thai songs: phrase times come about 0.4 s before the voice, and the words fill the whole phrase.
+const PHRASE_DELAY: f64 = 0.4;
+const PHRASE_FILL: f64 = 0.95;
 const LAST_WORD_HOLD: f64 = 0.8;
 const MAX_CHORUS_SHARE: f64 = 0.75;
 const MAX_LENGTH_MISMATCH: f64 = 4.0;
@@ -63,7 +66,7 @@ fn is_unspaced(c: char) -> bool {
     matches!(c, '\u{0E00}'..='\u{0EFF}' | '\u{1000}'..='\u{109F}' | '\u{1780}'..='\u{17FF}' | '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{9FFF}')
 }
 
-/// Splits with the word breaker built into Windows. Punctuation stays with the word before it.
+/// Splits with the word breaker built into Windows. Punctuation stays with the word before it, an opening bracket with the one after.
 fn split_unspaced(token: &str) -> Vec<String> {
     let units: Vec<u16> = token.encode_utf16().collect();
     let mut parts: Vec<String> = vec![];
@@ -82,7 +85,7 @@ fn split_unspaced(token: &str) -> Vec<String> {
             let part = String::from_utf16_lossy(&units[from..to as usize]);
             let is_word = ubrk_getRuleStatus(breaker) >= UBRK_WORD_NONE_LIMIT.0;
             match parts.last_mut() {
-                Some(last) if !is_word => *last += &part,
+                Some(last) if !(is_word || part.starts_with(['(', '[', '（', '「'])) || !last.contains(char::is_alphanumeric) => *last += &part,
                 _ => parts.push(part),
             }
             from = to as usize;
@@ -92,10 +95,35 @@ fn split_unspaced(token: &str) -> Vec<String> {
     parts
 }
 
+/// The Thai mark ๆ means "sing the word before it again", so that word takes its place.
+fn repeat_marked(parts: Vec<String>, before: &str) -> Vec<String> {
+    let is_letter = |c: char| c.is_alphanumeric() || is_unspaced(c);
+    let bare = |word: &str| word.trim_matches(|c| !is_letter(c)).to_string();
+    let mut last = bare(before);
+    let mut words = vec![];
+    for part in parts {
+        let marks = part.matches('ๆ').count();
+        let word = part.replace('ๆ', "");
+        if word.contains(is_letter) {
+            last = bare(&word);
+            words.push(word);
+            words.extend(vec![last.clone(); marks]);
+        } else if marks == 0 || last.is_empty() {
+            words.push(part);
+        } else {
+            words.extend(vec![last.clone(); marks - 1]);
+            words.push(last.clone() + &word);
+        }
+    }
+    words
+}
+
 fn split_words(text: &str) -> Vec<String> {
-    text.split_whitespace()
+    let parts = text
+        .split_whitespace()
         .flat_map(|token| if token.contains(is_unspaced) { split_unspaced(token) } else { vec![token.into()] })
-        .collect()
+        .collect();
+    repeat_marked(parts, "")
 }
 
 fn unquote(value: &str) -> String {
@@ -164,8 +192,8 @@ fn total_length(texts: &[String]) -> f64 {
     texts.iter().map(|text| spoken_length(text)).sum()
 }
 
-fn estimate_words(texts: &[String], start: f64, slot: f64, pace: f64) -> Vec<(String, f64)> {
-    let scale = pace.min(slot / total_length(texts)) * LINE_FILL;
+fn estimate_words(texts: &[String], start: f64, slot: f64, pace: f64, fill: f64) -> Vec<(String, f64)> {
+    let scale = pace.min(slot / total_length(texts)) * fill;
     let mut at = start;
     texts
         .iter()
@@ -175,6 +203,17 @@ fn estimate_words(texts: &[String], start: f64, slot: f64, pace: f64) -> Vec<(St
             word
         })
         .collect()
+}
+
+/// Thai uploads often have one time for a whole phrase. Its first word keeps that time, the others are estimated.
+fn split_phrases(timed: Vec<(String, f64)>, line_end: f64, pace: f64) -> Vec<(String, f64)> {
+    let next = timed.iter().skip(1).map(|(_, start)| *start).chain([line_end]).collect::<Vec<_>>();
+    let mut words: Vec<(String, f64)> = vec![];
+    for ((text, start), next) in timed.iter().zip(next) {
+        let texts = repeat_marked(split_words(text), words.last().map_or("", |(last, _)| last));
+        words.extend(estimate_words(&texts, *start, (next - start).max(0.0), pace, PHRASE_FILL));
+    }
+    words
 }
 
 /// A chorus line comes back later in the song together with a neighbouring line.
@@ -194,7 +233,24 @@ fn find_chorus(texts: &[&str]) -> Vec<bool> {
     if share > MAX_CHORUS_SHARE { vec![false; chorus.len()] } else { chorus }
 }
 
+/// Whether the pieces with a time are mostly Thai phrases of several words. Other languages were not measured.
+fn has_thai_phrases(lines: &[Line]) -> bool {
+    let pieces: Vec<_> = lines.iter().flat_map(|line| join_split_words(&line.pieces)).collect();
+    pieces.iter().filter(|(text, _)| text.contains(|c| matches!(c, '\u{0E00}'..='\u{0E7F}')) && split_words(text).len() > 1).count() * 2 > pieces.len()
+}
+
+fn delay(lines: &[Line], by: f64) -> Vec<Line> {
+    let mut lines = lines.to_vec();
+    for line in &mut lines {
+        line.start += by;
+        line.end = line.end.map(|end| end + by);
+        line.pieces.iter_mut().for_each(|(_, start)| *start += by);
+    }
+    lines
+}
+
 fn to_words(lines: &[Line], duration: f64) -> Vec<Word> {
+    let lines = &delay(lines, if has_thai_phrases(lines) { PHRASE_DELAY } else { 0.0 });
     struct Row<'a> {
         line: &'a Line,
         next: f64,
@@ -218,9 +274,10 @@ fn to_words(lines: &[Line], duration: f64) -> Vec<Word> {
     let mut words: Vec<Word> = vec![];
     let (mut scene, mut in_scene) = (0, 0);
     for (row, chorus) in rows.iter().zip(chorus) {
-        let mut timed = join_split_words(&row.line.pieces);
+        let line_end = row.line.end.map_or(row.next, |end| end.min(row.next));
+        let mut timed = split_phrases(join_split_words(&row.line.pieces), line_end, pace);
         if timed.is_empty() {
-            timed = estimate_words(&row.texts, row.line.start, row.next - row.line.start, pace);
+            timed = estimate_words(&row.texts, row.line.start, row.next - row.line.start, pace, LINE_FILL);
         }
         if in_scene > 0 && in_scene + timed.len() > WORDS_PER_SCENE {
             scene += 1;
@@ -313,14 +370,36 @@ fn encode(text: &str) -> String {
         .collect()
 }
 
+/// Without the artist only the title and the length tell songs apart, so both must match closely.
+fn same_song(results: &Value, title: &str, duration: f64) -> Vec<Value> {
+    let same = |other: &str| clean_title(other).to_lowercase() == clean_title(title).to_lowercase();
+    results
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|result| result["trackName"].as_str().is_some_and(same))
+        .filter(|result| result["duration"].as_f64().is_some_and(|length| (length - duration).abs() <= 2.0))
+        .cloned()
+        .collect()
+}
+
+fn search(query: &str) -> Result<Value> {
+    let url = format!("https://lrclib.net/api/search?{query}");
+    let response = HttpClient::new()?.GetAsync(&Uri::CreateUri(&HSTRING::from(url))?)?.join()?.EnsureSuccessStatusCode()?;
+    let body = response.Content()?.ReadAsStringAsync()?.join()?.to_string_lossy();
+    Ok(serde_json::from_str(&body).unwrap_or(Value::Null))
+}
+
 /// Blocks until lrclib answers. An error is worth another try; an empty list means there are no lyrics.
 pub fn fetch(title: &str, artist: &str, duration: f64) -> Result<Vec<Word>> {
     let artist = artist.split([',', ';']).next().unwrap_or("").trim();
-    let url = format!("https://lrclib.net/api/search?track_name={}&artist_name={}", encode(&clean_title(title)), encode(artist));
-    let response = HttpClient::new()?.GetAsync(&Uri::CreateUri(&HSTRING::from(url))?)?.join()?.EnsureSuccessStatusCode()?;
-    let body = response.Content()?.ReadAsStringAsync()?.join()?.to_string_lossy();
-    let results = serde_json::from_str(&body).unwrap_or(Value::Null);
-    Ok(to_words(&pick_lyrics(&results, duration), duration))
+    let by_title = format!("track_name={}", encode(&clean_title(title)));
+    let mut lines = pick_lyrics(&search(&format!("{by_title}&artist_name={}", encode(artist)))?, duration);
+    // Spotify translates artist names (โบกี้ไลอ้อน), but lrclib mostly has the original (BOWKYLION).
+    if lines.is_empty() && artist.contains(is_unspaced) {
+        lines = pick_lyrics(&same_song(&search(&by_title)?, title, duration).into(), duration);
+    }
+    Ok(to_words(&lines, duration))
 }
 
 #[cfg(test)]
@@ -453,6 +532,64 @@ plain: |-
     }
 
     #[test]
+    fn thai_phrases_with_one_time_are_shown_word_by_word() {
+        let phrases = Line {
+            text: "คืนนี้คงหนาว กว่าคืนไหน".into(),
+            start: 10.0,
+            end: Some(16.0),
+            pieces: vec![("คืนนี้คงหนาว ".into(), 10.0), ("กว่าคืนไหน".into(), 13.0)],
+        };
+        let words = to_words(&[phrases], 20.0);
+        let texts: Vec<_> = words.iter().map(|word| word.text.clone()).collect();
+        assert_eq!(texts, split_words("คืนนี้คงหนาว กว่าคืนไหน"));
+        // Such uploads run ahead of the singing.
+        assert_eq!(words[0].start, 10.4);
+        let second = split_words("คืนนี้คงหนาว").len();
+        assert_eq!(words[second].start, 13.4);
+        // The last word of a phrase comes near its end, not after three quarters of it.
+        assert!((12.4..13.4).contains(&words[second - 1].start), "{}", words[second - 1].start);
+        assert!(words.windows(2).all(|pair| pair[0].start < pair[1].start));
+        assert!(words.last().unwrap().start < 16.0);
+    }
+
+    #[test]
+    fn an_opening_bracket_stays_with_the_thai_word_after_it() {
+        assert_eq!(split_words("(ในคืน)"), ["(ใน", "คืน)"]);
+        assert_eq!(split_words("มา(ในคืน)"), ["มา", "(ใน", "คืน)"]);
+    }
+
+    #[test]
+    fn only_thai_phrases_are_delayed() {
+        let phrase = |text: &str| Line { text: text.into(), start: 10.0, end: Some(14.0), pieces: vec![(text.into(), 10.0)] };
+        for text in ["古びた思い出の", "月亮代表我的心"] {
+            let words = to_words(&[phrase(text)], 20.0);
+            assert!(words.len() > 1);
+            assert_eq!(words[0].start, 10.0, "{text}");
+        }
+        assert_eq!(to_words(&[phrase("คืนนี้คงหนาว")], 20.0)[0].start, 10.4);
+    }
+
+    #[test]
+    fn the_thai_repeat_mark_becomes_the_word_sung_again() {
+        assert_eq!(split_words("ไหน ๆ"), ["ไหน", "ไหน"]);
+        assert_eq!(split_words("จริงๆ นะ"), ["จริง", "จริง", "นะ"]);
+        assert_eq!(split_words("มาก)ๆๆ"), ["มาก)", "มาก", "มาก"]);
+        assert_eq!(split_words("ๆ"), ["ๆ"]);
+        assert_eq!(split_words("(มาก ๆ)"), ["(มาก", "มาก)"]);
+        assert_eq!(repeat_marked(vec!["ๆ".into()], "มาก)"), ["มาก"]);
+        let line = Line {
+            text: "แค่ผ่าน ๆ ไป".into(),
+            start: 25.0,
+            end: Some(29.0),
+            pieces: vec![("แค่ผ่าน ".into(), 25.0), ("ๆ ".into(), 27.0), ("ไป".into(), 28.0)],
+        };
+        let words = to_words(&[line], 40.0);
+        let texts: Vec<_> = words.iter().map(|word| word.text.as_str()).collect();
+        assert_eq!(texts, ["แค่", "ผ่าน", "ผ่าน", "ไป"]);
+        assert_eq!((words[2].start, words[3].start), (27.0, 28.0)); // One phrase in three: not a phrase upload.
+    }
+
+    #[test]
     fn real_word_times_win_over_a_closer_length() {
         let results = json!([
             { "duration": 200, "syncedLyrics": "[00:07.30] plain" },
@@ -483,6 +620,14 @@ plain: |-
     #[test]
     fn a_song_that_repeats_itself_throughout_has_no_chorus() {
         assert!(find_chorus(&["a a", "b b"].repeat(6)).iter().all(|is| !is));
+    }
+
+    #[test]
+    fn a_search_without_the_artist_keeps_only_the_same_title_and_length() {
+        let song = |name: &str, duration: f64| json!({ "trackName": name, "duration": duration, "syncedLyrics": "[00:01.00] x" });
+        let results = json!([song("ฝนตกไหม", 261.0), song("ฝนตกไหม", 236.0), song("ฝนตกไหม นะ", 261.0), song("ฝนตกไหม (feat. A)", 260.0)]);
+        let lengths: Vec<_> = same_song(&results, "ฝนตกไหม", 260.6).iter().map(|song| song["duration"].as_f64().unwrap()).collect();
+        assert_eq!(lengths, [261.0, 260.0]);
     }
 
     #[test]
