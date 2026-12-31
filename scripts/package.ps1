@@ -4,15 +4,20 @@ $root = Split-Path $PSScriptRoot
 $dist = "$root\dist"
 $out = "$dist\Late Night Setup"
 
+# Rust writes source paths into the program, and those contain the name of whoever builds it.
+$env:RUSTFLAGS = "--remap-path-prefix=$env:USERPROFILE=~"
 cargo build --release --locked --manifest-path "$root\Cargo.toml"
 if ($LASTEXITCODE -ne 0) { throw 'The build failed' }
 $metadata = cargo metadata --format-version 1 --locked --manifest-path "$root\Cargo.toml" | ConvertFrom-Json
 $app = $metadata.packages | Where-Object { $_.name -eq 'late-night-setup' }
 $zip = "$dist\Late-Night-Setup-$($app.version)-win-x64.zip"
 
+$program = "$($metadata.target_directory)\release\late-night-setup.exe"
+if ([IO.File]::ReadAllText($program, [Text.Encoding]::GetEncoding(28591)).Contains($env:USERPROFILE)) { throw 'The program contains the path of your user folder' }
+
 if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
 $null = New-Item -ItemType Directory $out
-Copy-Item "$($metadata.target_directory)\release\late-night-setup.exe" "$out\Late Night Setup.exe"
+Copy-Item $program "$out\Late Night Setup.exe"
 Copy-Item "$root\README.md", "$root\LICENSE" $out
 
 # The libraries' licenses ask to be passed on with the program.
