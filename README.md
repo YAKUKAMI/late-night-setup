@@ -6,6 +6,17 @@ A music-reactive desktop for Windows. While Spotify plays, the words appear on y
 
 *Demo image with a made-up song. The app shows whatever you are playing.*
 
+> **Version 2 is written in Rust.** It replaces the Electron version and does the same things with far less of your computer. To get it, see [Install](#install). If you have version 1, see [Update](#update).
+
+| While a song plays | Version 1 (Electron) | Version 2 (Rust) |
+| --- | --- | --- |
+| Graphics card | 10 to 23% | About 1% |
+| Processor | About 14% | About 0.5% |
+| Memory | About 840 MB | About 75 MB |
+| Download | About 160 MB | 0.4 MB |
+
+*Measured on one PC: RTX 3050, 12-thread processor, 1920×1080 at 75 Hz. Version 2 also stops drawing while music is paused or windows cover the screen.*
+
 ## Contents
 
 - [What it does](#what-it-does)
@@ -50,7 +61,7 @@ You do not need Spotify Premium, a Spotify login or an API key.
 3. Right-click the zip, choose **Extract All**, and pick a permanent place, such as `C:\Apps`. Do not run the app from inside the zip.
 4. Open the extracted `Late Night Setup` folder and double-click `Late Night Setup.exe`.
 
-There is no installer, and administrator rights are not needed.
+There is no installer, and administrator rights are not needed. You do not need to install Rust.
 
 ### If Windows shows a warning
 
@@ -100,6 +111,8 @@ Press `Ctrl+Alt+B` to hide the app's background. The words, light and snow then 
 To stop it, delete the shortcut. If you move the app's folder later, make a new shortcut.
 
 ## Update
+
+These steps also take you from version 1 to version 2.
 
 1. Quit the app from its tray icon.
 2. Delete the old `Late Night Setup` folder.
