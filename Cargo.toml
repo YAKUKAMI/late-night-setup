@@ -1,0 +1,19 @@
+[package]
+name = "late-night-setup"
+version = "2.0.0"
+edition = "2021"
+license = "MIT"
+description = "Music-reactive desktop for Windows: sung words, edge light and snow that follow Spotify"
+
+[dependencies]
+serde_json = "1"
+windows = { version = "0.101", features = [
+  "Foundation", "Foundation_Collections", "Media_Control", "Storage_Streams", "Web_Http", "Web_Http_Headers",
+  "Win32_Globalization",
+] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
