@@ -1,19 +1,28 @@
-# Builds dist\Late-Night-Setup-<version>-win-x64.zip: Electron with the app inside, ready to unzip and run.
+# Builds dist\Late-Night-Setup-<version>-win-x64.zip, ready to unzip and run.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot
-$version = (Get-Content "$root\package.json" -Raw | ConvertFrom-Json).version
 $dist = "$root\dist"
 $out = "$dist\Late Night Setup"
-$zip = "$dist\Late-Night-Setup-$version-win-x64.zip"
+
+cargo build --release --locked --manifest-path "$root\Cargo.toml"
+if ($LASTEXITCODE -ne 0) { throw 'The build failed' }
+$metadata = cargo metadata --format-version 1 --locked --manifest-path "$root\Cargo.toml" | ConvertFrom-Json
+$app = $metadata.packages | Where-Object { $_.name -eq 'late-night-setup' }
+$zip = "$dist\Late-Night-Setup-$($app.version)-win-x64.zip"
 
 if (Test-Path $dist) { Remove-Item $dist -Recurse -Force }
 $null = New-Item -ItemType Directory $out
-Copy-Item "$root\node_modules\electron\dist\*" $out -Recurse
-Rename-Item "$out\electron.exe" 'Late Night Setup.exe'
-Rename-Item "$out\LICENSE" 'LICENSE.electron.txt'
-Remove-Item "$out\resources\default_app.asar"
-$app = New-Item -ItemType Directory "$out\resources\app"
-Copy-Item "$root\src", "$root\package.json", "$root\README.md", "$root\LICENSE" $app -Recurse
+Copy-Item "$($metadata.target_directory)\release\late-night-setup.exe" "$out\Late Night Setup.exe"
+Copy-Item "$root\README.md", "$root\LICENSE" $out
+
+# The libraries' licenses ask to be passed on with the program.
+$used = cargo tree --edges normal --prefix none --format '{p}' --locked --manifest-path "$root\Cargo.toml" | ForEach-Object { ($_ -split ' ')[0] }
+$licenses = foreach ($package in $metadata.packages | Where-Object { $_.name -in $used -and $_.name -ne $app.name } | Sort-Object name) {
+    $file = Get-ChildItem (Split-Path $package.manifest_path) -File | Where-Object { $_.Name -match '^license.*mit' } | Select-Object -First 1
+    "==== $($package.name) $($package.version) ($($package.license)) $($package.repository)`r`n"
+    if ($file) { Get-Content $file.FullName -Raw } else { throw "No license file for $($package.name)" }
+}
+$licenses -join "`r`n" | Set-Content "$out\LICENSES-libraries.txt" -Encoding utf8
 
 & "$env:SystemRoot\System32\tar.exe" -a -c -f $zip -C $dist 'Late Night Setup'
 if ($LASTEXITCODE -ne 0) { throw 'Creating the zip failed' }

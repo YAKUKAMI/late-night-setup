@@ -274,6 +274,9 @@ impl Overlay {
     }
 
     pub fn frame(&mut self, gpu: &Gpu, artist: &Artist, track: &Track, heard: &Heard, size: [f32; 2], dt: f32) -> Result<(Canvas, Frame)> {
+        if !track.playing {
+            return Ok((Canvas::default(), Frame { size, ..Default::default() }));
+        }
         let [w, h] = size;
         let unit = unit_of(size);
         let time = self.started.elapsed().as_secs_f32();
@@ -661,11 +664,12 @@ mod tests {
             chorus: true,
         };
         overlay.set_words(["late", "night", "คืนนี้", "you", "and", "forever"].iter().enumerate().map(|(i, text)| word(i, text)).collect());
-        let mut track = Track { title: "Song".into(), artist: "Someone".into(), duration: 60.0, playing: false, position: 12.0, at: Instant::now() };
+        let mut track = Track { title: "Song".into(), artist: "Someone".into(), duration: 60.0, playing: true, position: 12.0, at: Instant::now() };
         let heard = Heard { bass: 0.8, amplitude: 0.1, bars: [0.5; crate::audio::BARS] };
         let mut pixels = vec![];
         for i in 0..40 {
             track.position = 11.4 + i as f64 / 60.0;
+            track.at = Instant::now();
             if i == 30 {
                 overlay.start_blast([1920.0, 1080.0], 1.0);
             }
@@ -681,5 +685,10 @@ mod tests {
             let lit = [bright(x, 2), bright(x, SIZE.1 - 1), bright(1, y), bright(SIZE.0 - 2, y)];
             assert!(lit.iter().filter(|&&lit| lit).count() >= 2, "{share} {lit:?}");
         }
+
+        track.playing = false;
+        let (canvas, frame) = overlay.frame(&gpu, &artist, &track, &heard, [1920.0, 1080.0], 1.0 / 60.0).unwrap();
+        let pixels = gpu.snapshot([0.0; 4], &canvas, &frame).unwrap();
+        assert!(pixels.iter().all(|&v| v == 0), "something shows while the music is paused");
     }
 }

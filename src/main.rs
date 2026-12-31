@@ -36,6 +36,8 @@ const CHECK_EVERY: Duration = Duration::from_millis(300);
 const SHORTEST_FRAME: Duration = Duration::from_millis(1);
 /// The wallpaper and the player change slowly, so they are drawn less often than the show.
 const SLOW_FRAME: f32 = 1.0 / 32.0;
+/// While the music is paused, drawing goes on this long after the last change, so that fades finish.
+const SETTLE_TIME: Duration = Duration::from_secs(3);
 /// A graphics driver update stops every drawing program. Failing sooner than this is another problem.
 const WORTH_RESTARTING: Duration = Duration::from_secs(30);
 
@@ -107,6 +109,8 @@ struct App {
     player: Option<(Player, Layer)>,
     /// Apps hide the whole screen.
     covered: bool,
+    /// When something last changed on screen.
+    changed: Instant,
 }
 
 fn nothing_playing() -> Track {
@@ -133,6 +137,7 @@ fn run() -> Result<()> {
         backdrop_layer: None,
         player: None,
         covered: false,
+        changed: Instant::now(),
         gpu,
     };
     media::start(event_sender, command_receiver);
@@ -147,7 +152,7 @@ impl App {
         let mut checked: Option<Instant> = None;
         let mut slow = 0.0;
         loop {
-            let drawing = !self.covered || self.player.is_some();
+            let drawing = self.player.is_some() || (!self.covered && self.changed.elapsed() < SETTLE_TIME);
             self.wait(drawing, last);
             for event in events.try_iter() {
                 self.on_media(event)?;
@@ -196,6 +201,9 @@ impl App {
         match event {
             Event::Track(track) => {
                 let track = track.unwrap_or_else(nothing_playing);
+                if track.playing || track.playing != self.track.playing || track.key() != self.track.key() {
+                    self.changed = Instant::now();
+                }
                 if track.key() != self.track.key() {
                     self.overlay.new_song();
                     self.overlay.set_shift(self.shifts.get(&track.key()));
@@ -207,6 +215,7 @@ impl App {
                 self.track = track;
             }
             Event::Cover(picture) => {
+                self.changed = Instant::now();
                 let texture = picture.upload(&self.gpu)?;
                 let visible = !self.covered || self.player.is_some();
                 self.overlay.set_cover(&self.gpu, &self.artist, &self.track, &picture, &texture, visible)?;
@@ -223,6 +232,7 @@ impl App {
     }
 
     fn on_action(&mut self, action: Action) -> Result<()> {
+        self.changed = Instant::now();
         match action {
             Action::Player => match self.player.take() {
                 Some(_) => self.check_windows(),
@@ -280,11 +290,13 @@ impl App {
         self.overlay_layer.take_if(|layer| !layer.is_usable());
         if self.overlay_layer.is_none() {
             self.overlay_layer = Layer::new(&self.gpu, desktop::create_overlay());
+            self.changed = Instant::now();
         }
         let wanted = tray::BACKGROUND.load(Ordering::Relaxed);
         self.backdrop_layer.take_if(|layer| !wanted || !layer.is_usable() || !desktop::backdrop_fits(layer.window));
         if wanted && self.backdrop_layer.is_none() {
             self.backdrop_layer = Layer::new(&self.gpu, desktop::create_backdrop());
+            self.changed = Instant::now();
         }
         self.player.take_if(|(_, layer)| !layer.is_usable());
 
@@ -295,7 +307,12 @@ impl App {
         if let Some(layer) = &self.backdrop_layer {
             desktop::place_backdrop(layer.window);
         }
-        self.covered = desktop::is_covered();
+        let covered = desktop::is_covered();
+        if self.covered && !covered {
+            // The windows still show the moment they were covered.
+            self.changed = Instant::now();
+        }
+        self.covered = covered;
     }
 
     /// Draws the show, and in a slow step also the wallpaper and the player.

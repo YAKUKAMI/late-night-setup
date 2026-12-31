@@ -36,8 +36,9 @@ A music-reactive desktop for Windows. While Spotify plays, the words appear on y
 | --- | --- |
 | System | 64-bit (x64) Windows 11. Built and tested on build 26300 only; other versions are untested. |
 | Player | The Spotify desktop app. If Spotify is not running, the app follows whichever player Windows shows in its media controls. |
-| Disk space | About 160 MB to download and 360 MB unzipped |
-| Memory | About 720 MB while running |
+| Graphics | A graphics card or chip that supports Direct3D 11 |
+| Disk space | Less than 1 MB |
+| Memory | About 75 MB while running |
 | Internet | Needed to fetch lyrics. Without it, everything except the words still works. |
 
 You do not need Spotify Premium, a Spotify login or an API key.
@@ -49,7 +50,7 @@ You do not need Spotify Premium, a Spotify login or an API key.
 3. Right-click the zip, choose **Extract All**, and pick a permanent place, such as `C:\Apps`. Do not run the app from inside the zip.
 4. Open the extracted `Late Night Setup` folder and double-click `Late Night Setup.exe`.
 
-There is no installer, and administrator rights are not needed. Keep all the files in the folder together, because the `.exe` does not work without them.
+There is no installer, and administrator rights are not needed.
 
 ### If Windows shows a warning
 
@@ -75,7 +76,7 @@ These work from any app.
 
 | Shortcut | Action |
 | --- | --- |
-| `Ctrl+Alt+P` | Open or close the full-screen player. `Esc` also closes it. |
+| `Ctrl+Alt+P` | Open or close the full-screen player. In it, `Esc` closes it, `Space` plays or pauses, and the left and right arrows change the song. |
 | `Ctrl+Alt+E` | Edge light, snow and aurora on or off |
 | `Ctrl+Alt+L` | Words on or off |
 | `Ctrl+Alt+B` | Background on or off. Off shows your normal wallpaper. |
@@ -104,7 +105,7 @@ To stop it, delete the shortcut. If you move the app's folder later, make a new 
 2. Delete the old `Late Night Setup` folder.
 3. Extract the new release to the same place.
 
-Your saved word timings are kept, because they are stored elsewhere.
+Your saved word timings are kept, including those from version 1, because they are stored elsewhere. A startup shortcut keeps working if the folder is in the same place.
 
 ## Uninstall
 
@@ -115,7 +116,7 @@ Your saved word timings are kept, because they are stored elsewhere.
 ## Troubleshooting
 
 **Nothing appears.**
-Check that the tray icon is there and that music is playing. The effects stop while music is paused. They are also behind your windows, so press `Win+D`.
+Check that the tray icon is there and that music is playing. The effects stop while music is paused, and while windows cover nearly the whole screen. They are also behind your windows, so press `Win+D`.
 
 **The light works, but there are no words.**
 Not every song has synced lyrics on lrclib.net. Try a well-known song. If that works, the first song has no lyrics there. Also check that **Lyrics** is ticked in the tray menu.
@@ -124,16 +125,13 @@ Not every song has synced lyrics on lrclib.net. Try a well-known song. If that w
 Use `Ctrl+Alt+[` and `Ctrl+Alt+]`. If only some words are off, the song probably has no word times, so the app estimates them. See [Known limits](#known-limits).
 
 **The sound bars do not move.**
-The app listens to your default Windows output device. Check that Spotify plays through it, then restart the app.
+The app listens to your default Windows output device. Check that Spotify plays through it.
 
 **A shortcut does nothing.**
 Another program may already use it. The tray menu has the same actions.
 
 **The background covers the desktop icons or looks wrong.**
 Press `Ctrl+Alt+B` to turn it off. The desktop is built differently in other Windows versions, and those are untested.
-
-**Nothing responds to the music on a work or school computer.**
-The app reads the current song through Windows PowerShell. Your organisation may block PowerShell scripts.
 
 ## Privacy
 
@@ -150,37 +148,38 @@ The app reads the current song through Windows PowerShell. Your organisation may
 
 ## Run or build from source
 
-You need [Node.js](https://nodejs.org) 22.12 or newer and [Git](https://git-scm.com).
+You need [Rust](https://rustup.rs) and [Git](https://git-scm.com). Rust's installer also offers the Microsoft C++ build tools it needs. The released program was built with the `x86_64-pc-windows-gnu` toolchain.
 
 ```powershell
 git clone https://github.com/YAKUKAMI/late-night-setup.git
 cd late-night-setup
-npm install
-npm start
+cargo run --release
 ```
 
 | Command | What it does |
 | --- | --- |
-| `npm test` | Tests the lyric timing and bass-drop logic |
-| `npm run smoke -- <folder>` | Runs the app against the music that is playing, briefly pauses it, and saves screenshots to an existing folder. Quit the app first. |
-| `npm run package` | Builds the release zip in `dist` |
+| `cargo test` | Tests the lyric timing, bass drops, sound analysis and drawing. It also saves test pictures as raw pixels in `target`. |
+| `powershell -ExecutionPolicy Bypass -File scripts/package.ps1` | Builds the release zip in `dist` |
 
 ### How it is put together
 
 | File | Role |
 | --- | --- |
-| `src/main.js` | Windows, tray menu, shortcuts and saved timings |
-| `src/media.ps1` | Reads the current song from Windows and keeps the windows on the desktop layer |
-| `src/lyrics.js` | Finds lyrics, picks the best match and works out word times |
-| `src/overlay.js`, `src/effects.js` | Words, edge light, snow, aurora and drops |
-| `src/drops.js` | Detects bass drops |
-| `src/backdrop.js` | The background behind the icons |
-| `src/player.js` | The full-screen player |
+| `src/main.rs` | The main loop: what is drawn, and when |
+| `src/desktop.rs` | Keeps the windows on the desktop layer and notices when apps cover them |
+| `src/media.rs` | Reads the current song and its cover from Windows |
+| `src/audio.rs`, `src/drops.rs` | Listen to the sound output and detect bass drops |
+| `src/lyrics.rs` | Finds lyrics, picks the best match and works out word times |
+| `src/overlay.rs` | Words, edge light, snow, aurora and drops |
+| `src/backdrop.rs` | The background behind the icons |
+| `src/player.rs` | The full-screen player |
+| `src/gpu.rs`, `src/shaders.hlsl`, `src/picture.rs` | Drawing with Direct3D 11, text and covers |
+| `src/tray.rs`, `src/shifts.rs` | Tray menu, shortcuts and saved timings |
 
 ## Credits
 
-Lyrics come from [LRCLIB](https://lrclib.net). The app is built with [Electron](https://www.electronjs.org). It is not affiliated with Spotify.
+Lyrics come from [LRCLIB](https://lrclib.net). The app is written in [Rust](https://www.rust-lang.org) with [windows-rs](https://github.com/microsoft/windows-rs) and [Serde JSON](https://github.com/serde-rs/json). It is not affiliated with Spotify.
 
 ## License
 
-[MIT](LICENSE). Electron and the lyrics from LRCLIB are covered by their own terms.
+[MIT](LICENSE). The libraries it uses and the lyrics from LRCLIB are covered by their own terms. The release includes the libraries' licenses.
