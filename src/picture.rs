@@ -194,9 +194,11 @@ impl Picture {
     }
 
     pub fn blurred(&self, sigma: f32) -> Self {
+        // Outside the picture there is nothing, which would darken its edges.
+        let share = blur(&vec![1.0; self.width * self.height], self.width, self.height, sigma);
         let channels: [Vec<f32>; 3] = std::array::from_fn(|c| {
             let plane: Vec<f32> = self.rgba.iter().skip(c).step_by(4).map(|&v| v as f32).collect();
-            blur(&plane, self.width, self.height, sigma)
+            blur(&plane, self.width, self.height, sigma).iter().zip(&share).map(|(v, share)| v / share).collect()
         });
         let rgba = (0..self.width * self.height).flat_map(|i| [channels[0][i] as u8, channels[1][i] as u8, channels[2][i] as u8, 255]).collect();
         Self { rgba, ..*self }
@@ -276,5 +278,11 @@ mod tests {
         let rgba = [[255, 0, 0, 255], [0, 0, 0, 255], [0, 0, 255, 255], [0, 0, 255, 255]].concat();
         let picture = Picture { width: 4, height: 1, rgba };
         assert_eq!(picture.shrink(2)[..2], [[0.5, 0.0, 0.0], [0.0, 0.0, 1.0]]);
+    }
+
+    #[test]
+    fn a_blurred_cover_keeps_its_brightness_at_the_edges() {
+        let gray = Picture { width: 60, height: 60, rgba: [200, 200, 200, 255].repeat(60 * 60) };
+        assert!(gray.blurred(4.0).rgba.iter().step_by(4).all(|&v| v >= 198));
     }
 }

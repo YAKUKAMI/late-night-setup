@@ -211,11 +211,11 @@ impl Overlay {
         Ok(())
     }
 
-    /// Takes the new cover's colours. A song that starts while the app runs also gets its card.
-    pub fn set_cover(&mut self, gpu: &Gpu, artist: &Artist, track: &Track, cover: &Picture, texture: &Texture) -> Result<()> {
+    /// Takes the new cover's colours. A song that starts while the show is visible also gets its card.
+    pub fn set_cover(&mut self, gpu: &Gpu, artist: &Artist, track: &Track, cover: &Picture, texture: &Texture, announce: bool) -> Result<()> {
         self.colors = colors::of_cover(&cover.shrink(48)).unwrap_or(colors::DEFAULT);
         let key = track.key();
-        if self.announced.as_ref().is_some_and(|announced| *announced != key) {
+        if announce && self.announced.as_ref().is_some_and(|announced| *announced != key) {
             self.card = Some(Card {
                 cover: texture.clone(),
                 dots: cover.shrink(CARD_DOTS),

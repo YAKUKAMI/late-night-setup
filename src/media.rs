@@ -1,5 +1,5 @@
 //! Follows what Windows says is playing, and fetches the cover and the lyrics of each new song.
-use std::sync::mpsc::Sender;
+use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use windows::core::{init_mta, Result};
@@ -42,12 +42,19 @@ pub enum Event {
     Words(String, Vec<Word>),
 }
 
-pub fn start(events: Sender<Event>) {
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Command {
+    Previous,
+    Toggle,
+    Next,
+}
+
+pub fn start(events: Sender<Event>, commands: Receiver<Command>) {
     std::thread::spawn(move || {
         let _ = init_mta();
         loop {
             // Ends only on an error; a new session manager recovers from it.
-            if let Err(error) = follow(&events) {
+            if let Err(error) = follow(&events, &commands) {
                 eprintln!("media: {error}");
             }
             std::thread::sleep(POLL);
@@ -55,7 +62,7 @@ pub fn start(events: Sender<Event>) {
     });
 }
 
-fn follow(events: &Sender<Event>) -> Result<()> {
+fn follow(events: &Sender<Event>, commands: &Receiver<Command>) -> Result<()> {
     let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.join()?;
     let latest: Arc<Mutex<Option<Track>>> = Default::default();
     let mut key = None;
@@ -101,7 +108,13 @@ fn follow(events: &Sender<Event>) -> Result<()> {
                 Err(error) => eprintln!("cover: {error}"),
             }
         }
-        std::thread::sleep(POLL);
+        if let (Ok(command), Some(session)) = (commands.recv_timeout(POLL), session) {
+            match command {
+                Command::Previous => session.TrySkipPreviousAsync()?.join()?,
+                Command::Toggle => session.TryTogglePlayPauseAsync()?.join()?,
+                Command::Next => session.TrySkipNextAsync()?.join()?,
+            };
+        }
     }
 }
 
