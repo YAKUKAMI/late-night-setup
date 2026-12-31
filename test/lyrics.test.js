@@ -1,6 +1,6 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseLrc, parseWordSync, toWords, pickLyrics, cleanTitle } = require('../src/lyrics');
+const { parseLrc, parseWordSync, splitWords, toWords, pickLyrics, cleanTitle, sameSong, fetchWords } = require('../src/lyrics');
 
 test('parseLrc sorts lines, expands repeated stamps and skips metadata', () => {
   const lines = parseLrc('[ar:Someone]\n[00:10.50] second\n[00:01.00][01:02.25] hook\nno stamp');
@@ -110,6 +110,16 @@ test('real word times are used as given, and split words are joined', () => {
   assert.ok(words[2].end > 10.783 && words[2].end <= 12);
 });
 
+test('a word that also has an end time keeps its start time', () => {
+  const file = WORD_SYNC.replace(/^( {4}start_ms: )(\d+)$/gm, (row, _name, ms) => `${row}\n    end_ms: ${Number(ms) + 200}`);
+  assert.deepEqual(parseWordSync(file), parseWordSync(WORD_SYNC));
+});
+
+test('a line whose timed pieces are blank still shows its words', () => {
+  const words = toWords([{ text: 'รัก', start: 10, words: [{ text: ' ', start: 10 }] }], 20);
+  assert.deepEqual(words.map((w) => w.text), ['รัก']);
+});
+
 test('pickLyrics prefers real word times over a closer length', () => {
   const plain = { duration: 200, syncedLyrics: '[00:07.30] plain' };
   const synced = { duration: 201, syncedLyrics: '[00:07.30] x', hasWordSync: true, lyricsfile: WORD_SYNC };
@@ -138,4 +148,78 @@ test('the chorus is the group of lines that comes back', () => {
 test('a song that repeats itself throughout has no chorus', () => {
   const words = toWords(Array.from({ length: 12 }, (_, i) => ({ start: i * 3, text: i % 2 ? 'b b' : 'a a' })), 40);
   assert.ok(words.every((w) => !w.chorus));
+});
+
+const phrase = (text) => ({ text, start: 10, end: 14, words: [{ text, start: 10 }] });
+const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} is not ${expected}`);
+
+test('Thai phrases with one time are shown word by word', () => {
+  const line = {
+    text: 'คืนนี้คงหนาว กว่าคืนไหน',
+    start: 10,
+    end: 16,
+    words: [{ text: 'คืนนี้คงหนาว ', start: 10 }, { text: 'กว่าคืนไหน', start: 13 }],
+  };
+  const words = toWords([line], 20);
+  assert.deepEqual(words.map((w) => w.text), splitWords(line.text));
+  // Such uploads run ahead of the singing.
+  near(words[0].start, 10.4);
+  const second = splitWords('คืนนี้คงหนาว').length;
+  near(words[second].start, 13.4);
+  // The last word of a phrase comes near its end, not after three quarters of it.
+  assert.ok(words[second - 1].start >= 12.4 && words[second - 1].start < 13.4, `${words[second - 1].start}`);
+  for (let i = 1; i < words.length; i++) assert.ok(words[i].start > words[i - 1].start);
+  assert.ok(words.at(-1).start < 16);
+});
+
+test('an opening bracket stays with the Thai word after it', () => {
+  assert.deepEqual(splitWords('(ในคืน)'), ['(ใน', 'คืน)']);
+  assert.deepEqual(splitWords('มา(ในคืน)'), ['มา', '(ใน', 'คืน)']);
+});
+
+test('only Thai phrases are delayed', () => {
+  for (const text of ['古びた思い出の', '月亮代表我的心']) {
+    const words = toWords([phrase(text)], 20);
+    assert.ok(words.length > 1);
+    assert.equal(words[0].start, 10);
+  }
+  near(toWords([phrase('คืนนี้คงหนาว')], 20)[0].start, 10.4);
+});
+
+test('the Thai repeat mark becomes the word sung again', () => {
+  assert.deepEqual(splitWords('ไหน ๆ'), ['ไหน', 'ไหน']);
+  assert.deepEqual(splitWords('จริงๆ นะ'), ['จริง', 'จริง', 'นะ']);
+  assert.deepEqual(splitWords('มาก)ๆๆ'), ['มาก)', 'มาก', 'มาก']);
+  assert.deepEqual(splitWords('ๆ'), ['ๆ']);
+  assert.deepEqual(splitWords('(มาก ๆ)'), ['(มาก', 'มาก)']);
+  const across = { text: 'มาก) ๆ', start: 1, end: 3, words: [{ text: 'มาก) ', start: 1 }, { text: 'ๆ', start: 2 }] };
+  assert.deepEqual(toWords([across], 9).map((w) => w.text), ['มาก)', 'มาก']);
+  const words = toWords([{
+    text: 'แค่ผ่าน ๆ ไป',
+    start: 25,
+    end: 29,
+    words: [{ text: 'แค่ผ่าน ', start: 25 }, { text: 'ๆ ', start: 27 }, { text: 'ไป', start: 28 }],
+  }], 40);
+  assert.deepEqual(words.map((w) => w.text), ['แค่', 'ผ่าน', 'ผ่าน', 'ไป']);
+  assert.deepEqual([words[2].start, words[3].start], [27, 28]); // One phrase in three: not a phrase upload.
+});
+
+test('a search without the artist keeps only the same title and length', () => {
+  const song = (trackName, duration) => ({ trackName, duration });
+  const results = [song('ฝนตกไหม', 261), song('ฝนตกไหม', 236), song('ฝนตกไหม นะ', 261), song('ฝนตกไหม (feat. A)', 260)];
+  assert.deepEqual(sameSong(results, 'ฝนตกไหม', 260.6).map((r) => r.duration), [261, 260]);
+});
+
+test('an artist name Spotify translated is left out of a second search', async (t) => {
+  const song = { trackName: 'ฝนตกไหม', duration: 261, syncedLyrics: '[00:01.00] x' };
+  const asked = [];
+  t.mock.method(globalThis, 'fetch', async (url) => {
+    const artist = new URL(url).searchParams.get('artist_name');
+    asked.push(artist);
+    return { ok: true, json: async () => (artist ? [] : [song]) };
+  });
+  assert.equal((await fetchWords({ title: 'ฝนตกไหม', artist: 'ทรีแมนดาวน์', duration: 261 }))[0].text, 'x');
+  assert.deepEqual(asked, ['ทรีแมนดาวน์', null]);
+  assert.deepEqual(await fetchWords({ title: 'ฝนตกไหม', artist: 'Three Man Down', duration: 261 }), []);
+  assert.equal(asked.length, 3);
 });

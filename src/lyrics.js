@@ -2,10 +2,14 @@ const WORDS_PER_SCENE = 10;
 // Fitted against songs with real word times: singers fill about three quarters of a line's slot.
 const PACE_PERCENTILE = 0.6;
 const LINE_FILL = 0.75;
+// Measured on two Thai songs: phrase times come about 0.4 s before the voice, and the words fill the whole phrase.
+const PHRASE_DELAY = 0.4;
+const PHRASE_FILL = 0.95;
 const LAST_WORD_HOLD = 0.8;
 const MAX_CHORUS_SHARE = 0.75;
 const MAX_LENGTH_MISMATCH = 4;
 const UNSPACED_SCRIPT = /[\u0E00-\u0EFF\u1000-\u109F\u1780-\u17FF\u3040-\u30FF\u3400-\u9FFF]/;
+const LETTER = /[\p{L}\p{M}\p{N}]/u;
 const segmenter = new Intl.Segmenter(undefined, { granularity: 'word' });
 
 function parseLrc(lrc) {
@@ -18,16 +22,33 @@ function parseLrc(lrc) {
   return lines.sort((a, b) => a.start - b.start);
 }
 
+// The Thai mark ๆ means "sing the word before it again", so that word takes its place.
+function repeatMarked(parts, before = '') {
+  const bare = (word) => word.replace(/^[^\p{L}\p{M}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, '');
+  let last = bare(before);
+  return parts.flatMap((part) => {
+    const word = part.replaceAll('ๆ', '');
+    const marks = part.length - word.length;
+    if (LETTER.test(word)) {
+      last = bare(word);
+      return [word, ...Array(marks).fill(last)];
+    }
+    if (!marks || !last) return [part];
+    return [...Array(marks - 1).fill(last), last + word];
+  });
+}
+
+// Punctuation stays with the word before it, an opening bracket with the one after.
 function splitWords(text) {
-  return text.split(/\s+/).filter(Boolean).flatMap((token) => {
+  return repeatMarked(text.split(/\s+/).filter(Boolean).flatMap((token) => {
     if (!UNSPACED_SCRIPT.test(token)) return [token];
     const parts = [];
     for (const { segment, isWordLike } of segmenter.segment(token)) {
-      if (isWordLike || !parts.length) parts.push(segment);
+      if (!parts.length || ((isWordLike || /^[([（「]/.test(segment)) && LETTER.test(parts.at(-1)))) parts.push(segment);
       else parts[parts.length - 1] += segment;
     }
     return parts;
-  });
+  }));
 }
 
 function unquote(value) {
@@ -45,7 +66,9 @@ function parseWordSync(file) {
     else if (/^\S/.test(row)) line = null;
     else if (!line || !field) continue;
     else if (field[2]) line.words.push({ text: unquote(field[4]) });
-    else if (field[1].length === 4) line.words.at(-1).start = field[4] / 1000;
+    else if (field[1].length === 4) {
+      if (field[3] === 'start_ms') line.words.at(-1).start = field[4] / 1000;
+    }
     else line[field[3] === 'start_ms' ? 'start' : 'end'] = field[4] / 1000;
   }
   return lines;
@@ -65,14 +88,40 @@ function joinSplitWords(pieces) {
 const spokenLength = (text) => 0.22 + 0.05 * Math.min(text.length, 12);
 const totalLength = (texts) => texts.reduce((sum, text) => sum + spokenLength(text), 0);
 
-function estimateWords(texts, start, slot, pace) {
-  const scale = Math.min(pace, slot / totalLength(texts)) * LINE_FILL;
+function estimateWords(texts, start, slot, pace, fill) {
+  const scale = Math.min(pace, slot / totalLength(texts)) * fill;
   let at = start;
   return texts.map((text) => {
     const word = { text, start: at };
     at += spokenLength(text) * scale;
     return word;
   });
+}
+
+// Uploads often have one time for a whole phrase. Its first word keeps that time, the others are estimated.
+function splitPhrases(timed, lineEnd, pace) {
+  const words = [];
+  for (const [i, { text, start }] of timed.entries()) {
+    const next = timed[i + 1]?.start ?? lineEnd;
+    const texts = repeatMarked(splitWords(text), words.at(-1)?.text);
+    words.push(...estimateWords(texts, start, Math.max(0, next - start), pace, PHRASE_FILL));
+  }
+  return words;
+}
+
+// Whether the pieces with a time are mostly Thai phrases of several words. Other languages were not measured.
+function hasThaiPhrases(lines) {
+  const pieces = lines.flatMap((line) => joinSplitWords(line.words ?? []));
+  return pieces.filter(({ text }) => /[\u0E00-\u0E7F]/.test(text) && splitWords(text).length > 1).length * 2 > pieces.length;
+}
+
+function delay(lines, by) {
+  return lines.map((line) => ({
+    ...line,
+    start: line.start + by,
+    end: line.end === undefined ? undefined : line.end + by,
+    words: line.words?.map((word) => ({ ...word, start: word.start + by })),
+  }));
 }
 
 // A chorus line comes back later in the song together with a neighbouring line.
@@ -85,12 +134,13 @@ function findChorus(texts) {
   return share > MAX_CHORUS_SHARE ? chorus.fill(false) : chorus;
 }
 
-function toWords(lines, duration) {
+function toWords(given, duration) {
+  const lines = hasThaiPhrases(given) ? delay(given, PHRASE_DELAY) : given;
   const rows = lines.map((line, i) => ({
     start: line.start,
     end: line.end,
     next: lines[i + 1]?.start ?? Math.max(duration, line.start + 5),
-    timed: line.words?.length ? joinSplitWords(line.words) : null,
+    timed: joinSplitWords(line.words ?? []),
     text: line.text,
     texts: splitWords(line.text),
   })).filter((row) => row.texts.length);
@@ -102,7 +152,9 @@ function toWords(lines, duration) {
   let scene = -1;
   let inScene = WORDS_PER_SCENE;
   for (const [i, row] of rows.entries()) {
-    const timed = row.timed ?? estimateWords(row.texts, row.start, row.next - row.start, pace);
+    const timed = row.timed.length
+      ? splitPhrases(row.timed, Math.min(row.end ?? row.next, row.next), pace)
+      : estimateWords(row.texts, row.start, row.next - row.start, pace, LINE_FILL);
     if (inScene + timed.length > WORDS_PER_SCENE) { scene++; inScene = 0; }
     timed.forEach(({ text, start }, j) => {
       if (inScene === WORDS_PER_SCENE) { scene++; inScene = 0; }
@@ -146,11 +198,27 @@ function cleanTitle(title) {
   return title.replace(/\s+-\s+.*$/, '').replace(/\s*[([](feat|ft|with)\b.*?[)\]]/i, '').trim() || title;
 }
 
-async function fetchWords({ title, artist, duration }) {
-  const query = new URLSearchParams({ track_name: cleanTitle(title), artist_name: artist.split(/[,;]/)[0].trim() });
-  const response = await fetch(`https://lrclib.net/api/search?${query}`, { signal: AbortSignal.timeout(15000) });
-  if (!response.ok) throw new Error(`lrclib answered ${response.status}`);
-  return toWords(pickLyrics(await response.json(), duration), duration);
+// Without the artist only the title and the length tell songs apart, so both must match closely.
+function sameSong(results, title, duration) {
+  const key = (name) => cleanTitle(name).toLowerCase();
+  return results.filter((r) => r.trackName && key(r.trackName) === key(title) && Math.abs(r.duration - duration) <= 2);
 }
 
-module.exports = { parseLrc, parseWordSync, toWords, pickLyrics, cleanTitle, fetchWords };
+async function search(query) {
+  const response = await fetch(`https://lrclib.net/api/search?${new URLSearchParams(query)}`, { signal: AbortSignal.timeout(15000) });
+  if (!response.ok) throw new Error(`lrclib answered ${response.status}`);
+  return response.json();
+}
+
+async function fetchWords({ title, artist, duration }) {
+  const byTitle = { track_name: cleanTitle(title) };
+  const name = artist.split(/[,;]/)[0].trim();
+  let lines = pickLyrics(await search({ ...byTitle, artist_name: name }), duration);
+  // Spotify translates artist names (โบกี้ไลอ้อน), but lrclib mostly has the original (BOWKYLION).
+  if (!lines.length && UNSPACED_SCRIPT.test(name)) {
+    lines = pickLyrics(sameSong(await search(byTitle), title, duration), duration);
+  }
+  return toWords(lines, duration);
+}
+
+module.exports = { parseLrc, parseWordSync, splitWords, toWords, pickLyrics, cleanTitle, sameSong, fetchWords };
